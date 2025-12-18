@@ -27,10 +27,10 @@ jobs:
           - actions
           - homebrew-nodenv
           - jetbrains-npm
-          # - node-build
+          - node-build
           - node-build-prerelease
           - node-build-update-defs
-          # - nodenv
+          - nodenv
           - nodenv-aliases
           - nodenv-default-packages
           - nodenv-each
