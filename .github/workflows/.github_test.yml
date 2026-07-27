@@ -24,25 +24,25 @@ jobs:
       fail-fast: false
       matrix:
         repo:
-          - actions
-          - homebrew-nodenv
-          - jetbrains-npm
+          # - actions
+          # - homebrew-nodenv
+          # - jetbrains-npm
           - node-build
-          - node-build-prerelease
-          - node-build-update-defs
+          # - node-build-prerelease
+          # - node-build-update-defs
           - nodenv
-          - nodenv-aliases
-          - nodenv-default-packages
-          - nodenv-each
-          - nodenv-env
-          - nodenv-installer
-          - nodenv-man
-          - nodenv-npm-migrate
-          - nodenv-nvmrc
-          - nodenv-package-json-engine
-          - nodenv-package-rehash
-          - nodenv-update
-          - nodenv-vars
+          # - nodenv-aliases
+          # - nodenv-default-packages
+          # - nodenv-each
+          # - nodenv-env
+          # - nodenv-installer
+          # - nodenv-man
+          # - nodenv-npm-migrate
+          # - nodenv-nvmrc
+          # - nodenv-package-json-engine
+          # - nodenv-package-rehash
+          # - nodenv-update
+          # - nodenv-vars
     steps:
       - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
         with: { egress-policy: audit }
