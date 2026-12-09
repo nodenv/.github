@@ -31,7 +31,7 @@ jobs:
           - node-build-prerelease
           - node-build-update-defs
           # - nodenv
-          # - nodenv-aliases
+          - nodenv-aliases
           - nodenv-default-packages
           - nodenv-each
           - nodenv-env
