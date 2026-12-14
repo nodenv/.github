@@ -72,4 +72,8 @@ jobs:
           registry-url: https://registry.npmjs.org
           node-version: 24 # Trusted Publishing requires npm v11.5.1+; node 24 bundles a sufficient version
       - run: npm ci
-      - run: npm publish ${{ contains(github.ref_name, '-') && '--tag next' || '' }}
+      - run: |
+          # shellcheck disable=SC2046
+          npm publish $([[ $tag == *-* ]] && echo --tag next)
+        env:
+          tag: ${{ github.ref_name }}
