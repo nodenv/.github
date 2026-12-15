@@ -22,10 +22,12 @@ Releasing happens in two phases, each its own reusable workflow:
    - `workflow_dispatch`: bumps the version with `npm version` (a bump keyword
      or an explicit version) and pushes only the tag.
    - tag push (`v*`): creates the GitHub release, unless it already exists.
-2. **[publish.yml][]** publishes the release (on `release: published`) to
-   each target, skipping any that are already done:
-   - **git**: fast-forwards the default branch to the tag, once the status
-     checks its rulesets require have passed on the tagged commit
+2. **[publish.yml][]** publishes the release (on `release: published`). It runs
+   the test suite on the tagged commit and checks that the tag matches the
+   `package.json` version, then publishes to each target, skipping any that
+   are already done:
+   - **git**: fast-forwards the default branch to the tag (once the status
+     checks its rulesets require have passed on the tagged commit)
    - **npm**: `npm publish` via [trusted publishing][]
    - **homebrew**: bumps the formula
 
