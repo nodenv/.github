@@ -1,0 +1,6 @@
+{
+  "name": "Publish",
+  "description": "Publish a GitHub release to npm, homebrew, and the default branch",
+  "iconName": "octicon package",
+  "categories": ["deployment", "github", "homebrew", "npm"]
+}

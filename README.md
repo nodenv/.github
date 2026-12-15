@@ -16,44 +16,41 @@ workflows that _call_ these reusable workflows.
 
 ## Release workflow
 
-The reusable [release.yml][] publishes a GitHub release, an npm package (via
-[trusted publishing][]), and a Homebrew formula bump. Every release funnels
-through two events:
+Releasing happens in two phases, each its own reusable workflow:
 
-- **tag push** (`v*`): checks the tag matches `package.json`, waits for the
-  status checks the default branch's rulesets require (on the tagged commit),
-  fast-forwards the default branch to the tag, and creates the GitHub release.
-  If the release already exists, it does nothing.
-- **release published**: checks the tag matches `package.json`, then
-  publishes to npm and bumps the Homebrew formula (each skipped if already
-  done).
+1. **[release.yml][]** creates the GitHub release.
+   - `workflow_dispatch`: bumps the version with `npm version` (a bump keyword
+     or an explicit version) and pushes only the tag.
+   - tag push (`v*`): creates the GitHub release, unless it already exists.
+2. **[publish.yml][]** publishes the release (on `release: published`) to
+   each target, skipping any that are already done:
+   - **git**: fast-forwards the default branch to the tag, once the status
+     checks its rulesets require have passed on the tagged commit
+   - **npm**: `npm publish` via [trusted publishing][]
+   - **homebrew**: bumps the formula
 
 So a release can start from any of:
 
 - `npm version major|minor|patch|…` locally. Its `postversion` script pushes
   only the tag.
-- the Release workflow's **Run workflow** button, with a bump keyword or an
-  explicit version. A bot commits the bump and pushes the tag.
+- the Release workflow's **Run workflow** button.
 - a release created in the GitHub UI or with `gh release create`, on a commit
   whose `package.json` already has the new version. The tag push that follows
   is a no-op.
 
-In none of these is the default branch pushed directly: it is
-fast-forwarded once the tagged commit's required checks pass, so a ruleset
-requiring status checks needs no bypass.
+The default branch is never pushed directly, so a ruleset requiring status
+checks needs no bypass.
 
 Each repository needs:
 
-- the [starter workflow][starter workflows] `release.yml` (it must trigger on
-  `push: tags`, `release: published`, and `workflow_dispatch` from that one
-  file, since npm trusts a single workflow file)
+- the `release.yml` and `publish.yml` [starter workflows][]
 - a Test workflow that runs on tag pushes (the starter `test.yml` does)
 - `"postversion": "git push origin \"v$npm_package_version\""` in
   `package.json`
 - the `BOT_TOKEN` secret (tag pushes and releases made with `GITHUB_TOKEN`
   don't trigger workflows)
-- npm trusted publishing for the package:
-  `npm trust github @nodenv/<pkg> --repo nodenv/<repo> --file release.yml --allow-publish`
+- npm trusted publishing for the package, trusting `publish.yml`:
+  `npm trust github @nodenv/<pkg> --repo nodenv/<repo> --file publish.yml --allow-publish`
 
 ## Versioning
 
@@ -79,5 +76,6 @@ workflow which will bump the vN ref for downstream users to pin to.
 [reusable workflows]: https://docs.github.com/en/actions/using-workflows/reusing-workflows
 [starter workflows]: https://docs.github.com/en/actions/using-workflows/creating-starter-workflows-for-your-organization
 [release.yml]: .github/workflows/release.yml
+[publish.yml]: .github/workflows/publish.yml
 [dependency graph]: https://github.com/nodenv/.github/network/dependents
 [trusted publishing]: https://docs.npmjs.com/trusted-publishers

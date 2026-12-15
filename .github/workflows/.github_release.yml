@@ -6,8 +6,7 @@ permissions: {}
 jobs:
   release:
     uses: $/.github/workflows/release.yml
-    with: { homebrew: false, npm: false }
-    permissions: { checks: read, contents: write, id-token: write }
+    permissions: { contents: write }
 
   sync:
     uses: $/.github/workflows/sync-major-version.yml
