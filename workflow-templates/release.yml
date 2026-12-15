@@ -1,11 +1,27 @@
 name: Release
 on:
+  # `npm version <bump>` pushes the tag; the workflow creates the release
   push: { tags: "v[0-9]+.[0-9]+.[0-9]+*" }
+  # releases created by hand (UI or `gh release create`) or by the tag push
+  release: { types: [published] }
+  # bump, tag, and release from the Actions tab
   workflow_dispatch:
+    inputs:
+      version:
+        description: "major, minor, patch, prerelease, or an explicit version (e.g. 1.2.3)"
+        default: patch
+        required: true
+        type: string
+
+# a UI release fires both `release` and `push: tags`; run them one at a time
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 permissions: {}
 jobs:
   release:
-    uses: nodenv/.github/.github/workflows/release.yml@v6
-    permissions: { contents: write, id-token: write }
+    uses: nodenv/.github/.github/workflows/release.yml@v8
+    permissions: { checks: read, contents: write, id-token: write }
+    with: { version: "${{ inputs.version }}" }
     secrets: inherit

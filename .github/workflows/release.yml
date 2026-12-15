@@ -1,7 +1,32 @@
 name: Release
+# Every release funnels through two events:
+#
+#   tag push        -> "cut": wait for required checks, fast-forward the
+#                      default branch, create the GitHub release
+#   release created -> "publish": npm and homebrew
+#
+# Entry points:
+#   - `npm version <bump>` locally (postversion pushes only the tag)
+#   - workflow_dispatch with a version or bump keyword ("bump" job tags and
+#     pushes, which re-enters this workflow as a tag push)
+#   - a release created in the GitHub UI or with `gh release create`, which
+#     creates the tag itself; the resulting tag push finds the release already
+#     exists and does nothing
+#
+# Every step checks whether its work is already done, so re-runs and
+# duplicate events are safe no-ops.
+#
+# The caller must trigger on `push: tags`, `release: [published]`, and
+# `workflow_dispatch`, all from the same workflow file (npm trusted publishing
+# trusts exactly one workflow file).
 on:
   workflow_call:
     inputs:
+      version:
+        description: "workflow_dispatch only: an explicit version (e.g. 1.2.3) or a bump keyword (major|minor|patch|premajor|preminor|prepatch|prerelease) given to `npm version`. Defaults to patch."
+        default: ""
+        required: false
+        type: string
       homebrew:
         description: "Boolean to opt-out of releasing to homebrew."
         default: true
@@ -20,58 +45,243 @@ on:
         required: false
         type: string
     secrets:
-      BOT_TOKEN: { required: false } # required for homebrew job
+      # Required: pushes the tag (bump), creates the release (cut), and bumps
+      # the homebrew formula. Events created with GITHUB_TOKEN don't trigger
+      # workflows, so the hand-offs between stages need this token.
+      BOT_TOKEN: { required: false }
 
 permissions: {}
 jobs:
-  github:
-    permissions: { contents: write }
+  ##############################################################################
+  # workflow_dispatch: bump the version, tag it, and push only the tag.
+  # The tag push re-enters this workflow as "cut".
+  ##############################################################################
+  bump:
+    if: github.event_name == 'workflow_dispatch'
+    permissions: { contents: read }
     runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with: { egress-policy: audit }
+      - name: require BOT_TOKEN
+        if: ${{ !env.BOT_TOKEN }}
+        run: echo "::error::BOT_TOKEN secret is required to push the tag" && exit 1
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.BOT_TOKEN }} # tag push must trigger workflows
+          persist-credentials: true # need creds for subsequent git ops
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24 }
+      - run: npm ci # version lifecycle scripts may need devDependencies
+      - name: npm version
+        run: npm version "${VERSION:-patch}"
+        env:
+          VERSION: ${{ inputs.version }}
+          GIT_AUTHOR_NAME: ${{ vars.NODENV_BOT_NAME }}
+          GIT_AUTHOR_EMAIL: ${{ vars.NODENV_BOT_EMAIL }}
+          GIT_COMMITTER_NAME: ${{ vars.GHA_BOT_NAME }}
+          GIT_COMMITTER_EMAIL: ${{ vars.GHA_BOT_EMAIL }}
+      # postversion should already have pushed the tag; this is idempotent.
+      # Only the tag is pushed: "cut" fast-forwards the default branch once
+      # the required checks pass on the tagged commit.
+      - name: git push tag
+        run: |
+          tag="v$(jq -r .version package.json)"
+          git push origin "refs/tags/$tag"
+          echo "Pushed tag [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag); the release continues in the run for that tag push." >> "$GITHUB_STEP_SUMMARY"
+
+  ##############################################################################
+  # tag push: verify, gate on required checks, fast-forward the default branch,
+  # and create the GitHub release (which triggers "publish").
+  # No-op if the release already exists (e.g. it was created in the UI).
+  ##############################################################################
+  cut:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions: { checks: read, contents: write }
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with: { egress-policy: audit }
+
+      - name: check for existing release
+        id: existing
+        run: |
+          if url=$(gh release view "$TAG" --json url --jq .url 2>/dev/null); then
+            echo "release=$url" >> "$GITHUB_OUTPUT"
+            echo "Release [$TAG]($url) already exists; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: ${{ !steps.existing.outputs.release && !env.BOT_TOKEN }}
+        name: require BOT_TOKEN
+        run: echo "::error::BOT_TOKEN secret is required to create the release" && exit 1
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+
+      - if: ${{ !steps.existing.outputs.release }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+
+      - if: ${{ !steps.existing.outputs.release }}
+        name: verify tag matches package.json version
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          [ -f package.json ] || exit 0
+          version=$(jq -r .version package.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag '$TAG' does not match package.json version '$version'"
+            exit 1
+          fi
+
+      # Wait for the checks the default branch's rulesets require, on the
+      # tagged commit. (The repo's own Test workflow runs on the tag push.)
+      # This also satisfies the ruleset for the fast-forward below.
+      - if: ${{ !steps.existing.outputs.release }}
+        name: wait for required checks
+        run: |
+          mapfile -t pending < <(gh api "repos/$GH_REPO/rules/branches/$DEFAULT_BRANCH" \
+            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
+
+          if [ "${#pending[@]}" -eq 0 ]; then
+            echo "::warning::no required status checks on '$DEFAULT_BRANCH'; releasing without a test gate"
+          fi
+
+          deadline=$((SECONDS + 3600))
+          while [ "${#pending[@]}" -gt 0 ]; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::timed out waiting for required checks: ${pending[*]}"
+              exit 1
+            fi
+
+            waiting=()
+            for context in "${pending[@]}"; do
+              read -r status conclusion < <(
+                gh api -X GET "repos/$GH_REPO/commits/$sha/check-runs" -f check_name="$context" \
+                  --jq '.check_runs | max_by(.id) // {} | "\(.status // "missing") \(.conclusion // "none")"'
+              )
+              case "$status/$conclusion" in
+                completed/success | completed/neutral | completed/skipped)
+                  echo "✓ $context" ;;
+                completed/*)
+                  echo "::error::required check '$context' concluded '$conclusion'"
+                  exit 1 ;;
+                *)
+                  waiting+=("$context") ;;
+              esac
+            done
+
+            pending=("${waiting[@]}")
+            if [ "${#pending[@]}" -gt 0 ]; then
+              echo "waiting on: ${pending[*]}"
+              sleep 30
+            fi
+          done
+
+      # Fast-forward only. If the default branch has moved on (or the tag is on
+      # a maintenance branch) the release proceeds and the default branch is
+      # left alone.
+      - if: ${{ !steps.existing.outputs.release }}
+        name: fast-forward default branch
+        run: |
+          status=$(gh api "repos/$GH_REPO/compare/$DEFAULT_BRANCH...$sha" --jq .status)
+          case "$status" in
+            ahead)
+              gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent
+              echo "Fast-forwarded \`$DEFAULT_BRANCH\` to $TAG" >> "$GITHUB_STEP_SUMMARY" ;;
+            identical | behind)
+              echo "\`$DEFAULT_BRANCH\` already contains $TAG" >> "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "::warning::'$DEFAULT_BRANCH' has diverged from '$TAG'; not fast-forwarding" ;;
+          esac
+
+      # Created with BOT_TOKEN so the release event triggers "publish".
+      - if: ${{ !steps.existing.outputs.release }}
+        name: gh release create
+        run: |
+          gh release create "$TAG" --verify-tag --generate-notes ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
+          echo "Released [$TAG]($(gh release view "$TAG" --json url --jq .url))" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+
+  ##############################################################################
+  # release published: publish to npm and homebrew.
+  ##############################################################################
+  verify:
+    if: github.event_name == 'release' && github.event.action == 'published'
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.verify.outputs.prerelease }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      # TODO exit this job differently than success if release already exists
-      - name: gh release create
+      - name: verify tag matches package.json version
+        id: verify
         run: |
-          gh release view "$tag" || \
-            gh release create "$tag" ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} --generate-notes
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          [ -f package.json ] || exit 0
+          version=$(jq -r .version package.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag '$TAG' does not match package.json version '$version'; bump the version before releasing"
+            exit 1
+          fi
         env:
-          GH_TOKEN: ${{ github.token }}
-          tag: ${{ github.ref_name }}
-      - name: job summary
-        run: echo "Released [$tag]($(gh release view "$tag" --json url -q .url))" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          tag: ${{ github.ref_name }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease || contains(github.event.release.tag_name, '-') }}
 
   homebrew:
-    if: inputs.homebrew && !contains(github.ref, '-') # skip prereleases
+    needs: verify
+    if: inputs.homebrew && needs.verify.outputs.prerelease != 'true'
     permissions: { contents: read }
     runs-on: ubuntu-latest
     env:
       tap: ${{ contains(fromJSON('["nodenv","node-build"]'),
         github.event.repository.name)
         && 'Homebrew/homebrew-core' || 'nodenv/homebrew-nodenv' }}
+      formula: ${{ github.event.repository.name }}
+      tag: ${{ github.event.release.tag_name }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
-      - uses: mislav/bump-homebrew-formula-action@f865c8b0dbebd6e263cc06782a0e974c61cf12d2 # v4.2
+      - name: check formula version
+        id: formula
+        run: |
+          path="Formula/$formula.rb"
+          [ "$tap" = Homebrew/homebrew-core ] && path="Formula/${formula:0:1}/$formula.rb"
+          source=$(gh api "repos/$tap/contents/$path" -H "Accept: application/vnd.github.raw" || true)
+          if grep -qF "/refs/tags/$tag.tar.gz" <<<"$source"; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            echo "\`$formula\` is already at $tag in [$tap](https://github.com/$tap)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: ${{ !steps.formula.outputs.current }}
+        uses: mislav/bump-homebrew-formula-action@f865c8b0dbebd6e263cc06782a0e974c61cf12d2 # v4.2
         with:
           homebrew-tap: ${{ env.tap }}
+          tag-name: ${{ env.tag }}
         env:
           COMMITTER_TOKEN: ${{ secrets.BOT_TOKEN }}
-      - name: job summary
+      - if: ${{ !steps.formula.outputs.current }}
+        name: job summary
         run: echo "Bumped \`$formula\` to $tag in [$tap](https://github.com/$tap)" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          formula: ${{ github.event.repository.name }}
-          tag: ${{ github.ref_name }}
 
   npm:
+    needs: verify
     if: inputs.npm
     permissions: { id-token: write }
     runs-on: ubuntu-latest
+    env:
+      dist_tag: ${{ needs.verify.outputs.prerelease == 'true' && 'next' || 'latest' }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
@@ -82,11 +292,20 @@ jobs:
           scope: ${{ inputs.npm_scope }}
           registry-url: https://registry.npmjs.org
           node-version: 24 # Trusted Publishing requires npm v11.5.1+; node 24 bundles a sufficient version
-      - run: npm ci
-      - run: npm publish ${{ contains(github.ref_name, '-') && '--tag next' || '' }}
-      - name: job summary
+      - name: check registry
+        id: registry
         run: |
           read -r name version < <(jq -r '"\(.name) \(.version)"' package.json)
-          echo "Published [$name@$version](https://www.npmjs.com/package/$name/v/$version) to \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          tag: ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
+          url="https://www.npmjs.com/package/$name/v/$version"
+          { echo "spec=$name@$version"; echo "url=$url"; } >> "$GITHUB_ENV"
+          if [ -n "$(npm view "$name@$version" version --prefer-online 2>/dev/null)" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "[$name@$version]($url) is already published" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: ${{ !steps.registry.outputs.published }}
+        run: npm ci
+      - if: ${{ !steps.registry.outputs.published }}
+        run: npm publish --tag "$dist_tag"
+      - if: ${{ !steps.registry.outputs.published }}
+        name: job summary
+        run: echo "Published [$spec]($url) to \`$dist_tag\`" >> "$GITHUB_STEP_SUMMARY"
