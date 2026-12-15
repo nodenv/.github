@@ -4,12 +4,20 @@ on:
 
 permissions: {}
 jobs:
-  publish:
-    uses: nodenv/.github/.github/workflows/publish.yml@v8
-    permissions:
-      contents: write
+  # Named `test` so its checks match the default branch's required checks,
+  # which the fast-forward in publish.yml must satisfy.
+  test:
+    uses: nodenv/.github/.github/workflows/test.yml@v8
+    with: { superlinter: false }
+    permissions: # what test.yml's jobs request, even those that are skipped
+      contents: read
+      packages: read
       id-token: write
-      packages: read # test
-      security-events: write # test
-      statuses: write # test
+      security-events: write
+      statuses: write
+
+  publish:
+    needs: test
+    uses: nodenv/.github/.github/workflows/publish.yml@v8
+    permissions: { contents: write, id-token: write }
     secrets: inherit

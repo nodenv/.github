@@ -22,12 +22,11 @@ Releasing happens in two phases, each its own reusable workflow:
    - `workflow_dispatch`: bumps the version with `npm version` (a bump keyword
      or an explicit version) and pushes only the tag.
    - tag push (`v*`): creates the GitHub release, unless it already exists.
-2. **[publish.yml][]** publishes the release (on `release: published`). It runs
-   the test suite on the tagged commit and checks that the tag matches the
-   `package.json` version, then publishes to each target, skipping any that
-   are already done:
-   - **git**: fast-forwards the default branch to the tag (once the status
-     checks its rulesets require have passed on the tagged commit)
+2. **[publish.yml][]** publishes the release (on `release: published`). The
+   starter workflow runs the test suite on the tagged commit first. Then
+   `publish.yml` checks that the tag matches the `package.json` version and
+   publishes to each target, skipping any that are already done:
+   - **git**: fast-forwards the default branch to the tag
    - **npm**: `npm publish` via [trusted publishing][]
    - **homebrew**: bumps the formula
 
@@ -45,8 +44,9 @@ checks needs no bypass.
 
 Each repository needs:
 
-- the `release.yml` and `publish.yml` [starter workflows][]
-- a Test workflow that runs on tag pushes (the starter `test.yml` does)
+- the `release.yml` and `publish.yml` [starter workflows][]. Keep the
+  `publish.yml` test job named `test`: its checks then have the names the
+  default branch's ruleset requires, so the fast-forward is accepted.
 - `"postversion": "git push origin \"v$npm_package_version\""` in
   `package.json`
 - the `BOT_TOKEN` secret (tag pushes and releases made with `GITHUB_TOKEN`

@@ -3,8 +3,10 @@ name: Publish
 # release.yml, or a release created by hand in the UI or with
 # `gh release create`.)
 #
-# Called on `release: { types: [published] }`.
-#   test     - the test suite, on the tagged commit. Gates every target.
+# Called on `release: { types: [published] }`, from a job that `needs` a job
+# named `test` running test.yml (see workflow-templates/publish.yml). That gates
+# every target on the tests, and gives the checks the same names the default
+# branch's rulesets require, so the fast-forward is accepted.
 #   git      - verify the tag matches package.json's version, then
 #              fast-forward the default branch to the tag. The other targets
 #              wait for this job too, so nothing is published from a
@@ -38,18 +40,7 @@ on:
 
 permissions: {}
 jobs:
-  test:
-    uses: $/.github/workflows/test.yml
-    with: { superlinter: false }
-    permissions: # what test.yml's jobs request, even those that are skipped
-      contents: read
-      packages: read
-      id-token: write
-      security-events: write
-      statuses: write
-
   git:
-    needs: test
     permissions: { contents: write }
     runs-on: ubuntu-latest
     env:
@@ -80,11 +71,6 @@ jobs:
 
       # Fast-forward only. A tag already on the default branch (e.g. a release
       # created in the UI) or on a maintenance branch leaves it alone.
-      #
-      # The default branch's rulesets accept the commit only once its required
-      # checks pass. Those come from the repo's own Test workflow on the tag
-      # push (the test job above reports under a different name), which
-      # started about when this run did, so retry while they finish.
       - name: fast-forward default branch
         run: |
           status=$(gh api "repos/$GH_REPO/compare/$DEFAULT_BRANCH...$sha" --jq .status)
@@ -98,20 +84,7 @@ jobs:
               exit 0 ;;
           esac
 
-          deadline=$((SECONDS + 1200))
-          until error=$(gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent 2>&1); do
-            case "$error" in
-              *"not a fast forward"*)
-                echo "::error::'$DEFAULT_BRANCH' moved during the release; '$TAG' is not on it"
-                exit 1 ;;
-            esac
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::$error"
-              exit 1
-            fi
-            echo "waiting for required checks: $error"
-            sleep 30
-          done
+          gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent
           echo "Fast-forwarded \`$DEFAULT_BRANCH\` to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   homebrew:
