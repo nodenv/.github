@@ -27,7 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: command -v shellcheck || brew install shellcheck
-      - run: npm cit
+      - run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          npm cit 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash # -o pipefail, so a failing npm cit still fails the step
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
