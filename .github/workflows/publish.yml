@@ -4,10 +4,11 @@ name: Publish
 # `gh release create`.)
 #
 # Called on `release: { types: [published] }`. Targets:
-#   git      - wait for the checks the default branch's rulesets require to
-#              pass on the tagged commit, then fast-forward the default
-#              branch to the tag. The other targets wait for this job, so
-#              nothing is published from a commit whose checks fail.
+#   git      - verify the tag matches package.json's version, wait for the
+#              checks the default branch's rulesets require to pass on the
+#              tagged commit, then fast-forward the default branch to the
+#              tag. The other targets wait for this job, so nothing is
+#              published from a mismatched or failing commit.
 #   npm      - npm publish (trusted publishing; npm trusts the caller file)
 #   homebrew - bump the formula
 #
@@ -37,32 +38,7 @@ on:
 
 permissions: {}
 jobs:
-  verify:
-    permissions: { contents: read }
-    runs-on: ubuntu-latest
-    outputs:
-      prerelease: ${{ steps.verify.outputs.prerelease }}
-    steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with: { egress-policy: audit }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: verify tag matches package.json version
-        id: verify
-        run: |
-          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
-          [ -f package.json ] || exit 0
-          version=$(jq -r .version package.json)
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::tag '$TAG' does not match package.json version '$version'; bump the version before releasing"
-            exit 1
-          fi
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease || contains(github.event.release.tag_name, '-') }}
-
   git:
-    needs: verify
     permissions: { checks: read, contents: write }
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -75,6 +51,22 @@ jobs:
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
+
+      # Otherwise npm would see package.json's (already published) version and
+      # skip, while homebrew bumps to the new tag.
+      - name: verify tag matches package.json version
+        run: |
+          if ! manifest=$(gh api "repos/$GH_REPO/contents/package.json?ref=$sha" -H "Accept: application/vnd.github.raw" 2>&1); then
+            case "$manifest" in
+              *"HTTP 404"*) exit 0 ;; # no package.json; nothing to verify
+              *) echo "::error::$manifest"; exit 1 ;;
+            esac
+          fi
+          version=$(jq -r .version <<<"$manifest")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag '$TAG' does not match package.json version '$version'; bump the version before releasing"
+            exit 1
+          fi
 
       # A tag already on the default branch (e.g. a release created in the
       # UI) passed the required checks to get there, so needs no waiting.
@@ -145,8 +137,8 @@ jobs:
           echo "Fast-forwarded \`$DEFAULT_BRANCH\` to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   homebrew:
-    needs: [verify, git]
-    if: inputs.homebrew && needs.verify.outputs.prerelease != 'true'
+    needs: git
+    if: inputs.homebrew && !github.event.release.prerelease && !contains(github.event.release.tag_name, '-')
     permissions: { contents: read }
     runs-on: ubuntu-latest
     env:
@@ -182,12 +174,12 @@ jobs:
         run: echo "Bumped \`$formula\` to $tag in [$tap](https://github.com/$tap)" >> "$GITHUB_STEP_SUMMARY"
 
   npm:
-    needs: [verify, git]
+    needs: git
     if: inputs.npm
     permissions: { id-token: write }
     runs-on: ubuntu-latest
     env:
-      dist_tag: ${{ needs.verify.outputs.prerelease == 'true' && 'next' || 'latest' }}
+      dist_tag: ${{ (github.event.release.prerelease || contains(github.event.release.tag_name, '-')) && 'next' || 'latest' }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
