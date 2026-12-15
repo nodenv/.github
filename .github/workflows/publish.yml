@@ -4,8 +4,10 @@ name: Publish
 # `gh release create`.)
 #
 # Called on `release: { types: [published] }`. Targets:
-#   git      - fast-forward the default branch to the tag, once the checks the
-#              default branch's rulesets require have passed on the tag
+#   git      - wait for the checks the default branch's rulesets require to
+#              pass on the tagged commit, then fast-forward the default
+#              branch to the tag. The other targets wait for this job, so
+#              nothing is published from a commit whose checks fail.
 #   npm      - npm publish (trusted publishing; npm trusts the caller file)
 #   homebrew - bump the formula
 #
@@ -14,7 +16,7 @@ on:
   workflow_call:
     inputs:
       git:
-        description: "Boolean to opt-out of fast-forwarding the default branch."
+        description: "Boolean to opt-out of fast-forwarding the default branch. (Required checks still gate the other targets.)"
         default: true
         required: false
         type: boolean
@@ -66,7 +68,6 @@ jobs:
 
   git:
     needs: verify
-    if: inputs.git
     permissions: { checks: read, contents: write }
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -80,28 +81,34 @@ jobs:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
 
-      # Fast-forward only. A tag already on the default branch (e.g. a release
-      # created in the UI) or on a maintenance branch leaves it alone.
+      # A tag already on the default branch (e.g. a release created in the
+      # UI) passed the required checks to get there, so needs no waiting.
       - name: compare with default branch
         id: compare
         run: |
           status=$(gh api "repos/$GH_REPO/compare/$DEFAULT_BRANCH...$sha" --jq .status)
           echo "status=$status" >> "$GITHUB_OUTPUT"
           case "$status" in
-            ahead) ;;
+            ahead | diverged) ;;
             identical | behind)
               echo "\`$DEFAULT_BRANCH\` already contains $TAG" >> "$GITHUB_STEP_SUMMARY" ;;
             *)
-              echo "::warning::'$DEFAULT_BRANCH' has diverged from '$TAG'; not fast-forwarding" ;;
+              echo "::error::unexpected comparison status '$status'"
+              exit 1 ;;
           esac
 
-      # The default branch's rulesets will only accept the tagged commit once
-      # its required checks pass. (The repo's Test workflow runs on tag pushes.)
-      - if: steps.compare.outputs.status == 'ahead'
+      # The gate for every target. The default branch's rulesets also only
+      # accept the tagged commit once these pass. (The repo's Test workflow
+      # runs on tag pushes.)
+      - if: steps.compare.outputs.status == 'ahead' || steps.compare.outputs.status == 'diverged'
         name: wait for required checks
         run: |
           mapfile -t pending < <(gh api "repos/$GH_REPO/rules/branches/$DEFAULT_BRANCH" \
             --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
+
+          if [ "${#pending[@]}" -eq 0 ]; then
+            echo "::warning::no required status checks on '$DEFAULT_BRANCH'; publishing without a test gate"
+          fi
 
           deadline=$((SECONDS + 3600))
           while [ "${#pending[@]}" -gt 0 ]; do
@@ -134,14 +141,16 @@ jobs:
             fi
           done
 
-      - if: steps.compare.outputs.status == 'ahead'
+      # Fast-forward only: a tag on a maintenance branch (diverged) leaves the
+      # default branch alone.
+      - if: inputs.git && steps.compare.outputs.status == 'ahead'
         name: fast-forward default branch
         run: |
           gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent
           echo "Fast-forwarded \`$DEFAULT_BRANCH\` to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   homebrew:
-    needs: verify
+    needs: [verify, git]
     if: inputs.homebrew && needs.verify.outputs.prerelease != 'true'
     permissions: { contents: read }
     runs-on: ubuntu-latest
@@ -178,7 +187,7 @@ jobs:
         run: echo "Bumped \`$formula\` to $tag in [$tap](https://github.com/$tap)" >> "$GITHUB_STEP_SUMMARY"
 
   npm:
-    needs: verify
+    needs: [verify, git]
     if: inputs.npm
     permissions: { id-token: write }
     runs-on: ubuntu-latest
