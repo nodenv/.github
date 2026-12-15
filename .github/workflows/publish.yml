@@ -3,12 +3,12 @@ name: Publish
 # release.yml, or a release created by hand in the UI or with
 # `gh release create`.)
 #
-# Called on `release: { types: [published] }`. Targets:
-#   git      - verify the tag matches package.json's version, wait for the
-#              checks the default branch's rulesets require to pass on the
-#              tagged commit, then fast-forward the default branch to the
-#              tag. The other targets wait for this job, so nothing is
-#              published from a mismatched or failing commit.
+# Called on `release: { types: [published] }`.
+#   test     - the test suite, on the tagged commit. Gates every target.
+#   git      - verify the tag matches package.json's version, then
+#              fast-forward the default branch to the tag. The other targets
+#              wait for this job too, so nothing is published from a
+#              mismatched commit.
 #   npm      - npm publish (trusted publishing; npm trusts the caller file)
 #   homebrew - bump the formula
 #
@@ -38,10 +38,20 @@ on:
 
 permissions: {}
 jobs:
+  test:
+    uses: $/.github/workflows/test.yml
+    with: { superlinter: false }
+    permissions: # what test.yml's jobs request, even those that are skipped
+      contents: read
+      packages: read
+      id-token: write
+      security-events: write
+      statuses: write
+
   git:
-    permissions: { checks: read, contents: write }
+    needs: test
+    permissions: { contents: write }
     runs-on: ubuntu-latest
-    timeout-minutes: 75
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -68,72 +78,40 @@ jobs:
             exit 1
           fi
 
-      # A tag already on the default branch (e.g. a release created in the
-      # UI) passed the required checks to get there, so needs no waiting.
-      - name: compare with default branch
-        id: compare
+      # Fast-forward only. A tag already on the default branch (e.g. a release
+      # created in the UI) or on a maintenance branch leaves it alone.
+      #
+      # The default branch's rulesets accept the commit only once its required
+      # checks pass. Those come from the repo's own Test workflow on the tag
+      # push (the test job above reports under a different name), which
+      # started about when this run did, so retry while they finish.
+      - name: fast-forward default branch
         run: |
           status=$(gh api "repos/$GH_REPO/compare/$DEFAULT_BRANCH...$sha" --jq .status)
-          echo "status=$status" >> "$GITHUB_OUTPUT"
           case "$status" in
-            ahead | diverged) ;;
+            ahead) ;;
             identical | behind)
-              echo "\`$DEFAULT_BRANCH\` already contains $TAG" >> "$GITHUB_STEP_SUMMARY" ;;
+              echo "\`$DEFAULT_BRANCH\` already contains $TAG" >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
             *)
-              echo "::error::unexpected comparison status '$status'"
-              exit 1 ;;
+              echo "::warning::'$DEFAULT_BRANCH' has diverged from '$TAG'; not fast-forwarding"
+              exit 0 ;;
           esac
 
-      # The gate for every target. The default branch's rulesets also only
-      # accept the tagged commit once these pass. (The repo's Test workflow
-      # runs on tag pushes.)
-      - if: steps.compare.outputs.status == 'ahead' || steps.compare.outputs.status == 'diverged'
-        name: wait for required checks
-        run: |
-          mapfile -t pending < <(gh api "repos/$GH_REPO/rules/branches/$DEFAULT_BRANCH" \
-            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
-
-          if [ "${#pending[@]}" -eq 0 ]; then
-            echo "::warning::no required status checks on '$DEFAULT_BRANCH'; publishing without a test gate"
-          fi
-
-          deadline=$((SECONDS + 3600))
-          while [ "${#pending[@]}" -gt 0 ]; do
+          deadline=$((SECONDS + 1200))
+          until error=$(gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent 2>&1); do
+            case "$error" in
+              *"not a fast forward"*)
+                echo "::error::'$DEFAULT_BRANCH' moved during the release; '$TAG' is not on it"
+                exit 1 ;;
+            esac
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::timed out waiting for required checks: ${pending[*]}"
+              echo "::error::$error"
               exit 1
             fi
-
-            waiting=()
-            for context in "${pending[@]}"; do
-              read -r status conclusion < <(
-                gh api -X GET "repos/$GH_REPO/commits/$sha/check-runs" -f check_name="$context" \
-                  --jq '.check_runs | max_by(.id) // {} | "\(.status // "missing") \(.conclusion // "none")"'
-              )
-              case "$status/$conclusion" in
-                completed/success | completed/neutral | completed/skipped)
-                  echo "✓ $context" ;;
-                completed/*)
-                  echo "::error::required check '$context' concluded '$conclusion'"
-                  exit 1 ;;
-                *)
-                  waiting+=("$context") ;;
-              esac
-            done
-
-            pending=("${waiting[@]}")
-            if [ "${#pending[@]}" -gt 0 ]; then
-              echo "waiting on: ${pending[*]}"
-              sleep 30
-            fi
+            echo "waiting for required checks: $error"
+            sleep 30
           done
-
-      # Fast-forward only: a tag on a maintenance branch (diverged) leaves the
-      # default branch alone.
-      - if: steps.compare.outputs.status == 'ahead'
-        name: fast-forward default branch
-        run: |
-          gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent
           echo "Fast-forwarded \`$DEFAULT_BRANCH\` to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   homebrew:
