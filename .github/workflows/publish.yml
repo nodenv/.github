@@ -15,11 +15,6 @@ name: Publish
 on:
   workflow_call:
     inputs:
-      git:
-        description: "Boolean to opt-out of fast-forwarding the default branch. (Required checks still gate the other targets.)"
-        default: true
-        required: false
-        type: boolean
       homebrew:
         description: "Boolean to opt-out of releasing to homebrew."
         default: true
@@ -143,7 +138,7 @@ jobs:
 
       # Fast-forward only: a tag on a maintenance branch (diverged) leaves the
       # default branch alone.
-      - if: inputs.git && steps.compare.outputs.status == 'ahead'
+      - if: steps.compare.outputs.status == 'ahead'
         name: fast-forward default branch
         run: |
           gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$DEFAULT_BRANCH" -f sha="$sha" -F force=false --silent
