@@ -8,6 +8,8 @@ jobs:
   release:
     uses: $/.github/workflows/release.yml
     permissions: { contents: write }
+    secrets:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
 
   sync:
     uses: $/.github/workflows/sync-major-version.yml
