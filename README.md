@@ -18,7 +18,7 @@ workflows that _call_ these reusable workflows.
 
 On a tag push, [release.yml][] creates the GitHub release, then calls
 [publish.yml][], which fast-forwards the default branch to the tag and then
-publishes to npm and homebrew.
+publishes to npm and Homebrew.
 
 ## Versioning
 
