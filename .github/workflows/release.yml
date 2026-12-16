@@ -1,7 +1,13 @@
 name: Release
 on:
   workflow_call:
-    inputs: # passed through to publish.yml
+    inputs:
+      publish:
+        description: "Boolean to opt-out of calling publish.yml (when the repo publishes on release events)."
+        default: true
+        required: false
+        type: boolean
+      # passed through to publish.yml
       homebrew:
         description: "Boolean to opt-out of releasing to homebrew."
         default: true
@@ -41,6 +47,7 @@ jobs:
           tag: ${{ github.ref_name }}
 
   publish:
+    if: inputs.publish
     needs: github
     uses: $/.github/workflows/publish.yml
     with:
