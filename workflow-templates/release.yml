@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   release:
-    uses: nodenv/.github/.github/workflows/release.yml@v7
-    permissions: { contents: write, id-token: write }
+    uses: nodenv/.github/.github/workflows/release.yml@v8
+    permissions: { contents: write }
     secrets:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
