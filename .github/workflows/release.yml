@@ -1,6 +1,24 @@
 name: Release
 on:
   workflow_call:
+    inputs: # passed through to publish.yml
+      homebrew:
+        description: "Boolean to opt-out of releasing to homebrew."
+        default: true
+        required: false
+        type: boolean
+      npm:
+        description: "Boolean to opt-out of releasing to npm."
+        default: true
+        required: false
+        type: boolean
+      npm_scope:
+        description: "Name of scope to publish package under."
+        default: nodenv
+        required: false
+        type: string
+    secrets:
+      BOT_TOKEN: { required: false } # required for homebrew job
 
 permissions: {}
 jobs:
@@ -20,3 +38,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           tag: ${{ github.ref_name }}
+
+  publish:
+    needs: github
+    uses: $/.github/workflows/publish.yml
+    with:
+      homebrew: ${{ inputs.homebrew }}
+      npm: ${{ inputs.npm }}
+      npm_scope: ${{ inputs.npm_scope }}
+    secrets:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+    permissions: { contents: write, id-token: write }
