@@ -14,6 +14,12 @@ We can see which downstream repositories use these reusable workflows in the [de
 It also contains [starter workflows][] (templates) that generate the
 workflows that _call_ these reusable workflows.
 
+## Release workflow
+
+On a tag push, [release.yml][] creates the GitHub release, then calls
+[publish.yml][], which fast-forwards the default branch to the tag and then
+publishes to npm and homebrew.
+
 ## Versioning
 
 The reusable workflows attempt to adhere to [SemVer][]
@@ -38,4 +44,5 @@ workflow which will bump the vN ref for downstream users to pin to.
 [reusable workflows]: https://docs.github.com/en/actions/using-workflows/reusing-workflows
 [starter workflows]: https://docs.github.com/en/actions/using-workflows/creating-starter-workflows-for-your-organization
 [release.yml]: .github/workflows/release.yml
+[publish.yml]: .github/workflows/publish.yml
 [dependency graph]: https://github.com/nodenv/.github/network/dependents
