@@ -36,7 +36,8 @@ jobs:
           gh release view "$tag" || \
             gh release create "$tag" ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} --generate-notes
         env:
-          GH_TOKEN: ${{ github.token }}
+          # releases created with GITHUB_TOKEN don't trigger workflows
+          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           tag: ${{ github.ref_name }}
 
   publish:
