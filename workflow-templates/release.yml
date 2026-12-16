@@ -6,6 +6,6 @@ on:
 permissions: {}
 jobs:
   release:
-    uses: nodenv/.github/.github/workflows/release.yml@v8
+    uses: nodenv/.github/.github/workflows/release.yml@v7
     permissions: { contents: write, id-token: write }
     secrets: inherit

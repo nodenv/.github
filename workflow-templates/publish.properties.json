@@ -1,0 +1,6 @@
+{
+  "name": "Publish",
+  "description": "On a published release, fast-forward the default branch, then publish to npm and Homebrew",
+  "iconName": "octicon package",
+  "categories": ["deployment", "homebrew", "npm"]
+}
