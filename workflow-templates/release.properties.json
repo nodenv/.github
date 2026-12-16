@@ -1,6 +1,6 @@
 {
   "name": "Release",
-  "description": "Create the GitHub release, then publish to npm, homebrew, and the default branch",
+  "description": "Create the GitHub release on tag push (which triggers the Publish workflow)",
   "iconName": "octicon tag",
-  "categories": ["deployment", "github", "homebrew", "npm"]
+  "categories": ["deployment", "github"]
 }
