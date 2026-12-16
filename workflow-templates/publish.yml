@@ -4,7 +4,17 @@ on:
 
 permissions: {}
 jobs:
+  test:
+    uses: nodenv/.github/.github/workflows/test.yml@v8
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      security-events: write
+      statuses: write
+
   publish:
+    needs: test
     uses: nodenv/.github/.github/workflows/publish.yml@v8
     permissions: { contents: write, id-token: write }
     secrets: inherit
