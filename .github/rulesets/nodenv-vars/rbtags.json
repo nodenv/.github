@@ -8,10 +8,7 @@
   "conditions": {
     "ref_name": {
       "exclude": [],
-      "include": [
-        "refs/tags/rbtags/*",
-        "refs/tags/rbenv/*"
-      ]
+      "include": ["refs/tags/rbtags/*", "refs/tags/rbenv/*"]
     }
   },
   "rules": [
