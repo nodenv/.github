@@ -1,0 +1,29 @@
+{
+  "id": 7963496,
+  "name": "rbtags",
+  "target": "tag",
+  "source_type": "Repository",
+  "source": "nodenv/nodenv-aliases",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["refs/tags/rbtags/*", "refs/tags/rbenv/*"]
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "creation"
+    },
+    {
+      "type": "update"
+    }
+  ],
+  "bypass_actors": []
+}
