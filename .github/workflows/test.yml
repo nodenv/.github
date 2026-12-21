@@ -20,7 +20,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix: { os: [ubuntu-latest, macOS-latest] }
+      matrix:
+        os: [ubuntu-latest, macOS-latest]
+        exclude: # macOS runners are scarce; only test macOS on PRs
+          - os: ${{ github.event_name != 'pull_request' && 'macOS-latest' }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with: { egress-policy: audit }
