@@ -1,0 +1,44 @@
+{
+  "id": 819645,
+  "name": "main",
+  "target": "branch",
+  "source_type": "Repository",
+  "source": "nodenv/node-build",
+  "enforcement": "evaluate",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["~DEFAULT_BRANCH"]
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "test / npm-test (macOS-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "test / npm-test (ubuntu-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "checksums",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}

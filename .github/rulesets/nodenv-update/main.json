@@ -1,0 +1,23 @@
+{
+  "id": 6856425,
+  "name": "main",
+  "target": "branch",
+  "source_type": "Repository",
+  "source": "nodenv/nodenv-update",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["~DEFAULT_BRANCH"]
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    }
+  ],
+  "bypass_actors": []
+}

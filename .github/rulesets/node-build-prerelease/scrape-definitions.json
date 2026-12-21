@@ -1,0 +1,35 @@
+{
+  "id": 7014131,
+  "name": "scrape/definitions",
+  "target": "branch",
+  "source_type": "Repository",
+  "source": "nodenv/node-build-prerelease",
+  "enforcement": "disabled",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["refs/heads/scrape/definitions"]
+    }
+  },
+  "rules": [
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "creation"
+    },
+    {
+      "type": "update"
+    },
+    {
+      "type": "deletion"
+    }
+  ],
+  "bypass_actors": [
+    {
+      "actor_id": 13695468,
+      "actor_type": "Team",
+      "bypass_mode": "always"
+    }
+  ]
+}
