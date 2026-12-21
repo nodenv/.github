@@ -1,7 +1,6 @@
 name: Super-Lint
 on:
   pull_request: { paths: [".github/workflows/**"] }
-  push: { paths: [".github/workflows/**"] }
   schedule: [{ cron: "0 0 10 * *" }] # monthly https://crontab.guru/#0_0_10_*_*
   workflow_dispatch:
 permissions: {}
