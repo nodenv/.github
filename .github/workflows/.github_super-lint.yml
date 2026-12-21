@@ -1,0 +1,54 @@
+name: Super-Lint
+on:
+  pull_request: { paths: [".github/workflows/**"] }
+  push: { paths: [".github/workflows/**"] }
+  schedule: [{ cron: "0 0 10 * *" }] # monthly https://crontab.guru/#0_0_10_*_*
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  super-lint:
+    permissions: { contents: read, packages: read, statuses: write }
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo:
+          - actions
+          - homebrew-nodenv
+          - jetbrains-npm
+          # - node-build
+          - node-build-prerelease
+          - node-build-update-defs
+          - nodenv
+          - nodenv-aliases
+          - nodenv-default-packages
+          - nodenv-each
+          - nodenv-env
+          - nodenv-installer
+          - nodenv-man
+          - nodenv-npm-migrate
+          - nodenv-nvmrc
+          - nodenv-package-json-engine
+          - nodenv-package-rehash
+          - nodenv-update
+          - nodenv-vars
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with: { egress-policy: audit }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nodenv/${{ matrix.repo }}
+          persist-credentials: false
+      - uses: super-linter/super-linter/slim@2da136927bd4a73596db63044b504547c62cb854 # v9.0.0
+        env:
+          USE_FIND_ALGORITHM: true # workaround superlinter
+          ### below here should match our reusable test workflow config
+          GITHUB_TOKEN: ${{ github.token }}
+          BASH_EXEC_IGNORE_LIBRARIES: true # superlinter bug
+          FILTER_REGEX_EXCLUDE: node_modules
+          VALIDATE_BIOME_FORMAT: false # conflicts with prettier
+          VALIDATE_BIOME_LINT: false # conflicts with prettier
+          VALIDATE_GIT_COMMITLINT: false # commitlint is bad
+          VALIDATE_JSCPD: false # too prone to false-positives
+          VALIDATE_SPELL_CODESPELL: false # too many false-positives
